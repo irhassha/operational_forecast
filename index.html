@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NPCT1 Operational Forecast</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 text-slate-800">
+  <div class="max-w-7xl mx-auto p-6 space-y-6">
+    <header class="bg-white rounded-xl shadow p-5">
+      <h1 class="text-2xl font-bold">NPCT1 Daily Forecast Dashboard</h1>
+      <p class="text-sm text-slate-600">Receiving, Delivery, and Yard Occupancy Ratio (YOR) Forecast</p>
+    </header>
+
+    <section class="bg-white rounded-xl shadow p-5 space-y-4">
+      <h2 class="text-lg font-semibold">Planning Inputs</h2>
+      <div class="grid md:grid-cols-4 gap-4">
+        <label class="text-sm">Start Date
+          <input id="startDate" type="date" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">End Date
+          <input id="endDate" type="date" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">CI
+          <input id="ci" type="number" step="0.1" value="2.7" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">GCR
+          <input id="gcr" type="number" step="1" value="25" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+      </div>
+      <div class="grid md:grid-cols-4 gap-4">
+        <label class="text-sm">Initial Export Boxes
+          <input id="expBoxes" type="number" value="6000" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">Initial Export TEUs
+          <input id="expTeu" type="number" value="5400" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">Initial Import Boxes
+          <input id="impBoxes" type="number" value="7000" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+        <label class="text-sm">Initial Import TEUs
+          <input id="impTeu" type="number" value="6300" class="mt-1 w-full border rounded px-2 py-1" />
+        </label>
+      </div>
+      <button id="runBtn" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Run Forecast</button>
+    </section>
+
+    <section class="bg-white rounded-xl shadow p-5">
+      <h2 class="text-lg font-semibold mb-3">Vessel Backload Control</h2>
+      <div id="vesselControls" class="grid md:grid-cols-2 lg:grid-cols-3 gap-2 text-sm"></div>
+    </section>
+
+    <section class="grid md:grid-cols-3 gap-4">
+      <div class="bg-white rounded-xl shadow p-4">
+        <p class="text-sm text-slate-500">Peak YOR Export</p>
+        <p id="peakExp" class="text-2xl font-bold">0%</p>
+      </div>
+      <div class="bg-white rounded-xl shadow p-4">
+        <p class="text-sm text-slate-500">Peak YOR Import</p>
+        <p id="peakImp" class="text-2xl font-bold">0%</p>
+      </div>
+      <div class="bg-white rounded-xl shadow p-4">
+        <p class="text-sm text-slate-500">Total Boxes & Vessel Count</p>
+        <p id="totals" class="text-xl font-bold">0 / 0</p>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-xl shadow p-5 overflow-auto">
+      <h2 class="text-lg font-semibold mb-3">Daily Forecast Results</h2>
+      <table class="min-w-full text-sm border">
+        <thead class="bg-slate-200">
+          <tr>
+            <th class="border p-2 text-left">Date</th>
+            <th class="border p-2 text-left">Vessels</th>
+            <th class="border p-2 text-right">Rec</th>
+            <th class="border p-2 text-right">Del</th>
+            <th class="border p-2 text-right">Disch</th>
+            <th class="border p-2 text-right">Load</th>
+            <th class="border p-2 text-right">YOR Export %</th>
+            <th class="border p-2 text-right">YOR Import %</th>
+          </tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+<script>
+const WINDOW_DATA = [
+  {name:'JPI-A',day:'Sunday',time:23,disch:870,load:654,os_lead:3},
+  {name:'IN1',day:'Sunday',time:13,disch:708,load:1121,os_lead:5},
+  {name:'SEAGULL',day:'Sunday',time:18,disch:912,load:859,os_lead:5},
+  {name:'KCI',day:'Monday',time:22,disch:771,load:692,os_lead:5},
+  {name:'CMI',day:'Tuesday',time:0,disch:517,load:638,os_lead:5},
+  {name:'IA8',day:'Wednesday',time:13,disch:575,load:302,os_lead:5},
+  {name:'JKF',day:'Thursday',time:18,disch:814,load:1131,os_lead:5},
+  {name:'JTH',day:'Friday',time:13,disch:475,load:568,os_lead:5},
+  {name:'JPI-B',day:'Saturday',time:8,disch:495,load:194,os_lead:3},
+  {name:'IA1',day:'Saturday',time:23,disch:737,load:978,os_lead:5}
+];
+
+const RECEIVING_TREND = {
+  'JPI-A':[0.39,0.30,0.17,0.12,0.02,0,0],
+  'IN1':[0.10,0.16,0.22,0.29,0.20,0.03,0],
+  'SEAGULL':[0.01,0.09,0.06,0.14,0.18,0.17,0.35],
+  'JKF':[0.25,0.26,0.30,0.17,0.02,0,0],
+  'DEFAULT':[0.25,0.25,0.25,0.25,0,0,0]
+};
+
+const DELIVERY_TREND = [0.06,0.24,0.21,0.16,0.14,0.10,0.09];
+const IMPORT_CAPACITY = 17812.5;
+const EXPORT_CAPACITY = 12172.5;
+const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+let vesselInstances = [];
+
+const fmtNum = n => Math.round(n).toLocaleString();
+const fmtPct = n => `${n.toFixed(2)}%`;
+const iso = d => d.toISOString().slice(0,10);
+const addDays = (d, days) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, d.getHours(), d.getMinutes());
+
+function getDateRange(start, end) {
+  const dates = [];
+  let cur = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const stop = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  while (cur <= stop) {
+    dates.push(new Date(cur));
+    cur = addDays(cur, 1);
+  }
+  return dates;
+}
+
+function buildVesselInstances(start, end) {
+  const items = [];
+  for (const d of getDateRange(start, end)) {
+    const dayName = DAY_NAMES[d.getDay()];
+    WINDOW_DATA.filter(v => v.day === dayName).forEach((v, idx) => {
+      const startTime = new Date(d.getFullYear(), d.getMonth(), d.getDate(), v.time, 0, 0);
+      items.push({
+        id: `${iso(d)}-${v.name}-${idx}`,
+        date: new Date(d),
+        startTime,
+        backload: false,
+        ...v
+      });
+    });
+  }
+  return items;
+}
+
+function renderVesselControls() {
+  const wrap = document.getElementById('vesselControls');
+  wrap.innerHTML = '';
+  vesselInstances.forEach(v => {
+    const label = document.createElement('label');
+    label.className = 'flex items-center gap-2 border rounded p-2';
+    label.innerHTML = `<input type="checkbox" data-id="${v.id}" ${v.backload ? 'checked':''}/> <span>${iso(v.date)} - ${v.name} (${v.time}:00)</span>`;
+    wrap.appendChild(label);
+  });
+  wrap.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+    cb.addEventListener('change', e => {
+      const target = vesselInstances.find(v => v.id === e.target.dataset.id);
+      if (target) target.backload = e.target.checked;
+      runForecast();
+    });
+  });
+}
+
+function simulateOperations(vessel, rate) {
+  let remDisch = vessel.disch;
+  let remLoad = vessel.load;
+  let now = new Date(vessel.startTime);
+  const daily = {};
+
+  while (remDisch > 0.0001 || remLoad > 0.0001) {
+    const stepH = 0.25;
+    let capacity = rate * stepH;
+    let allocDisch = 0;
+    let allocLoad = 0;
+
+    if (vessel.backload) {
+      allocDisch = Math.min(remDisch, capacity * 0.6);
+      allocLoad = Math.min(remLoad, capacity * 0.4);
+      let spare = capacity - allocDisch - allocLoad;
+      if (spare > 0 && remDisch - allocDisch > 0) {
+        const extra = Math.min(remDisch - allocDisch, spare);
+        allocDisch += extra;
+        spare -= extra;
+      }
+      if (spare > 0 && remLoad - allocLoad > 0) {
+        const extra = Math.min(remLoad - allocLoad, spare);
+        allocLoad += extra;
+      }
+    } else {
+      if (remDisch > 0) {
+        allocDisch = Math.min(remDisch, capacity);
+      } else {
+        allocLoad = Math.min(remLoad, capacity);
+      }
+    }
+
+    remDisch -= allocDisch;
+    remLoad -= allocLoad;
+    const key = iso(now);
+    daily[key] = daily[key] || {disch:0, load:0};
+    daily[key].disch += allocDisch;
+    daily[key].load += allocLoad;
+    now = new Date(now.getTime() + stepH * 3600 * 1000);
+  }
+
+  return {daily, finishTime: now};
+}
+
+function runForecast() {
+  const start = new Date(document.getElementById('startDate').value);
+  const end = new Date(document.getElementById('endDate').value);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return;
+
+  const ci = Number(document.getElementById('ci').value || 2.7);
+  const gcr = Number(document.getElementById('gcr').value || 25);
+  const rate = ci * gcr;
+
+  const expBoxes = Number(document.getElementById('expBoxes').value || 0);
+  const expTeu = Number(document.getElementById('expTeu').value || 0);
+  const impBoxes = Number(document.getElementById('impBoxes').value || 0);
+  const impTeu = Number(document.getElementById('impTeu').value || 0);
+
+  const factor = (expTeu + impTeu) / Math.max(1, (expBoxes + impBoxes));
+  const days = getDateRange(start, end).map(iso);
+
+  const daily = Object.fromEntries(days.map(d => [d, {vessels:[], rec:0, del:0, disch:0, load:0}]));
+
+  vesselInstances.forEach(v => {
+    const startKey = iso(v.date);
+    if (daily[startKey]) daily[startKey].vessels.push(v.name);
+
+    const op = simulateOperations(v, rate);
+    Object.entries(op.daily).forEach(([k,val]) => {
+      if (!daily[k]) return;
+      daily[k].disch += val.disch;
+      daily[k].load += val.load;
+    });
+
+    const trend = RECEIVING_TREND[v.name] || RECEIVING_TREND.DEFAULT;
+    const osStart = addDays(v.startTime, -v.os_lead);
+    trend.forEach((pct, i) => {
+      const k = iso(addDays(osStart, i));
+      if (daily[k]) daily[k].rec += v.load * pct;
+    });
+
+    DELIVERY_TREND.forEach((pct, i) => {
+      const k = iso(addDays(op.finishTime, i));
+      if (daily[k]) daily[k].del += v.disch * pct;
+    });
+  });
+
+  let invExp = expTeu;
+  let invImp = impTeu;
+  let peakExp = 0;
+  let peakImp = 0;
+  let totalBoxes = 0;
+
+  const body = document.getElementById('resultBody');
+  body.innerHTML = '';
+
+  days.forEach(d => {
+    const row = daily[d];
+    invExp = invExp + (row.rec - row.load) * factor;
+    invImp = invImp + (row.disch - row.del) * factor;
+    const yorExp = (invExp / EXPORT_CAPACITY) * 100;
+    const yorImp = (invImp / IMPORT_CAPACITY) * 100;
+
+    peakExp = Math.max(peakExp, yorExp);
+    peakImp = Math.max(peakImp, yorImp);
+    totalBoxes += row.rec + row.del + row.disch + row.load;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="border p-2">${d}</td>
+      <td class="border p-2">${row.vessels.join(', ') || '-'}</td>
+      <td class="border p-2 text-right">${fmtNum(row.rec)}</td>
+      <td class="border p-2 text-right">${fmtNum(row.del)}</td>
+      <td class="border p-2 text-right">${fmtNum(row.disch)}</td>
+      <td class="border p-2 text-right">${fmtNum(row.load)}</td>
+      <td class="border p-2 text-right">${fmtPct(yorExp)}</td>
+      <td class="border p-2 text-right">${fmtPct(yorImp)}</td>
+    `;
+    body.appendChild(tr);
+  });
+
+  document.getElementById('peakExp').textContent = fmtPct(peakExp);
+  document.getElementById('peakImp').textContent = fmtPct(peakImp);
+  document.getElementById('totals').textContent = `${fmtNum(totalBoxes)} boxes / ${vesselInstances.length} vessels`;
+}
+
+function init() {
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const end = addDays(start, 13);
+  document.getElementById('startDate').value = iso(start);
+  document.getElementById('endDate').value = iso(end);
+
+  const rebuild = () => {
+    vesselInstances = buildVesselInstances(new Date(document.getElementById('startDate').value), new Date(document.getElementById('endDate').value));
+    renderVesselControls();
+    runForecast();
+  };
+
+  ['startDate','endDate'].forEach(id => document.getElementById(id).addEventListener('change', rebuild));
+  ['ci','gcr','expBoxes','expTeu','impBoxes','impTeu'].forEach(id => document.getElementById(id).addEventListener('input', runForecast));
+  document.getElementById('runBtn').addEventListener('click', runForecast);
+
+  rebuild();
+}
+
+init();
+</script>
+</body>
+</html>
